@@ -43,7 +43,7 @@ VIAddVersionKey "LegalCopyright" "${PUBLISHER}"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchAsUser
 
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "${ROOTDIR}\rust-native\LICENSE.txt"
+!insertmacro MUI_PAGE_LICENSE "${ROOTDIR}\LICENSE.txt"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -102,7 +102,10 @@ Section "!${APPNAME} (required)" SecCore
   !insertmacro CLOSE_RUNNING_APP
   SetOutPath "$INSTDIR"
   File "${SRCDIR}\${EXENAME}"
-  File "/oname=LICENSE.txt" "${ROOTDIR}\rust-native\LICENSE.txt"
+  File "${ROOTDIR}\LICENSE.txt"
+  File "${ROOTDIR}\THIRD_PARTY_NOTICES.md"
+  File "${ROOTDIR}\TERMS_OF_SERVICE.md"
+  File "${ROOTDIR}\PRIVACY_POLICY.md"
   ; WinDivert packet engine for per-app bandwidth caps. Identical files are skipped, so an
   ; update never has to replace a driver file Windows still has open.
   SetOutPath "$INSTDIR\network-engine"
@@ -159,6 +162,9 @@ Section "Uninstall"
   DeleteRegValue HKCU "${RUNKEY}" "${APPNAME}"
   Delete "$INSTDIR\${EXENAME}"
   Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+  Delete "$INSTDIR\TERMS_OF_SERVICE.md"
+  Delete "$INSTDIR\PRIVACY_POLICY.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\network-engine"
   RMDir "$INSTDIR"

@@ -21,6 +21,14 @@ pub struct Request {
     pub include_disks: bool,
 }
 
+/// Live CPU clock in MHz from the nominal frequency and `% Processor Performance`.
+pub fn live_clock(nominal_mhz: f64, performance: f64) -> f64 {
+    if nominal_mhz <= 0.0 {
+        return 0.0;
+    }
+    if performance > 0.0 && performance.is_finite() { nominal_mhz * performance / 100.0 } else { nominal_mhz }
+}
+
 /// `pid_1234_luid_0x0_0xD1A2_phys_0_eng_3_engtype_3D` → (pid, phys, engine type).
 pub fn parse_gpu_engine_instance(name: &str) -> Option<(u32, u32, String)> {
     let rest = name.strip_prefix("pid_")?;
@@ -106,8 +114,13 @@ mod imp {
     unsafe impl Send for Pdh {}
 
     const COUNTERS: &[(&str, &str)] = &[
-        ("cores", r"\Processor Information(*)\% Processor Utility"),
+        // Task Manager's CPU figures are processor *time*. "% Processor Utility"
+        // also scales by turbo frequency, which made a 60% load read as 97%.
+        ("cores", r"\Processor Information(*)\% Processor Time"),
+        // "Processor Frequency" is the nominal (base) clock; the live clock is
+        // that times "% Processor Performance", which goes past 100 when boosting.
         ("frequency", r"\Processor Information(_Total)\Processor Frequency"),
+        ("performance", r"\Processor Information(_Total)\% Processor Performance"),
         ("diskTime", r"\LogicalDisk(*)\% Disk Time"),
         ("diskRead", r"\LogicalDisk(*)\Disk Read Bytes/sec"),
         ("diskWrite", r"\LogicalDisk(*)\Disk Write Bytes/sec"),
@@ -174,7 +187,7 @@ mod imp {
             let Some(&counter) = self.counters.get(key) else { return 0.0 };
             unsafe {
                 let mut value = PDH_FMT_COUNTERVALUE::default();
-                if PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, std::ptr::null_mut(), &mut value) == 0 {
+                if PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, std::ptr::null_mut(), &mut value) == 0 {
                     value.Anonymous.doubleValue
                 } else {
                     0.0
@@ -515,7 +528,7 @@ mod imp {
                     (
                         total.map(|value| value.clamp(0.0, 100.0)),
                         entries.into_iter().map(|(_, value)| value).collect::<Vec<_>>(),
-                        pdh.single("frequency"),
+                        super::live_clock(pdh.single("frequency"), pdh.single("performance")),
                     )
                 }
                 None => (None, Vec::new(), 0.0),
@@ -715,6 +728,13 @@ pub use imp::{Collector, process_list, window_pids};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_clock_scales_the_base_clock() {
+        assert_eq!(live_clock(3000.0, 160.0), 4800.0);
+        assert_eq!(live_clock(3000.0, 0.0), 3000.0);
+        assert_eq!(live_clock(0.0, 120.0), 0.0);
+    }
 
     #[test]
     fn parses_gpu_engine_instances() {

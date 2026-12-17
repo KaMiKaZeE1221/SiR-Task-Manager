@@ -1,11 +1,11 @@
 [package]
 name = "sir-task-manager"
-version = "1.0.0"
+version = "1.0.1"
 description = "SiR Task Manager: a native Windows task manager and system monitor"
 authors = ["SiR"]
 edition = "2024"
 rust-version = "1.95"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [[bin]]
 name = "sir-task-manager"

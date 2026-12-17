@@ -17,3 +17,7 @@ V[0-9]*/
 .codebase-memory/
 .vscode/
 *.log
+# MakeCAB and smoke-test leftovers
+setup.inf
+setup.rpt
+scripts/.smoke-persistence-backup.json

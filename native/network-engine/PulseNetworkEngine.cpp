@@ -28,12 +28,20 @@
 #include <unordered_set>
 #include <vector>
 
+#include <timeapi.h>
+
 #include "windivert.h"
+
+#pragma comment(lib, "winmm.lib")
 
 namespace {
 
 constexpr wchar_t kPipeName[] = L"\\\\.\\pipe\\PulseNetworkControl";
-constexpr std::size_t kReceiveBatchSize = 64u;
+// Large batches cut the number of kernel round trips per packet. The buffer
+// holds roughly 650 full-size packets; WinDivert returns fewer when a batch
+// would not fit, so oversized (LSO) packets still arrive intact.
+constexpr std::size_t kReceiveBatchSize = WINDIVERT_BATCH_MAX;
+constexpr std::size_t kReceiveBufferBytes = 1024u * 1024u;
 // A single batched receive path preserves packet order for each TCP flow.
 // Multiple synchronous readers can reinject a later batch before an earlier
 // one, which looks like loss to TCP and sharply reduces high-speed downloads.
@@ -61,10 +69,15 @@ struct Policy {
     std::uint64_t downloadBps = 0;
 };
 
+struct TrafficStat;
+
 struct QueuedPacket {
     std::vector<std::uint8_t> bytes;
     WINDIVERT_ADDRESS address{};
     std::chrono::steady_clock::time_point enqueued;
+    // Counted when the packet is actually delivered, so the reported rate is
+    // what the application receives after shaping, not what reached the NIC.
+    TrafficStat* traffic = nullptr;
 };
 
 struct FlowQueue {
@@ -88,8 +101,8 @@ struct ShaperQueue {
     std::uint64_t tokens = 0;
     std::uint64_t tokenCapacity = 0;
     bool sending = false;
-    std::unordered_map<std::string, FlowQueue> flows;
-    std::deque<std::string> activeFlows;
+    std::unordered_map<std::uint64_t, FlowQueue> flows;
+    std::deque<std::uint64_t> activeFlows;
 };
 
 struct TrafficStat {
@@ -371,49 +384,6 @@ void SeedExistingConnections() {
                 ntohs(static_cast<UINT16>(row.dwLocalPort))), ProcessPath(row.dwOwningPid));
         }
     }
-}
-
-std::string PacketKey(const void* packet, UINT packetLength,
-    const WINDIVERT_ADDRESS& address, UINT* payloadLength,
-    std::string* endpointKey) {
-    PWINDIVERT_IPHDR ip = nullptr;
-    PWINDIVERT_IPV6HDR ipv6 = nullptr;
-    PWINDIVERT_TCPHDR tcp = nullptr;
-    PWINDIVERT_UDPHDR udp = nullptr;
-    UINT8 protocol = 0;
-    PVOID payload = nullptr;
-    UINT dataLength = 0;
-    if (!WinDivertHelperParsePacket(packet, packetLength, &ip, &ipv6, &protocol,
-            nullptr, nullptr, &tcp, &udp, &payload, &dataLength, nullptr, nullptr)) return {};
-    if (tcp == nullptr && udp == nullptr) return {};
-    if (payloadLength != nullptr) *payloadLength = dataLength;
-
-    char source[64]{}, destination[64]{};
-    if (ip != nullptr) {
-        if (!WinDivertHelperFormatIPv4Address(ntohl(ip->SrcAddr), source, sizeof(source)) ||
-            !WinDivertHelperFormatIPv4Address(ntohl(ip->DstAddr), destination, sizeof(destination))) return {};
-    } else if (ipv6 != nullptr) {
-        if (!WinDivertHelperFormatIPv6Address(ipv6->SrcAddr, source, sizeof(source)) ||
-            !WinDivertHelperFormatIPv6Address(ipv6->DstAddr, destination, sizeof(destination))) return {};
-    } else {
-        return {};
-    }
-    const UINT16 sourcePort = ntohs(tcp != nullptr ? tcp->SrcPort : udp->SrcPort);
-    const UINT16 destinationPort = ntohs(tcp != nullptr ? tcp->DstPort : udp->DstPort);
-    const bool outbound = address.Outbound != 0;
-    const char* localAddress = outbound ? source : destination;
-    const char* remoteAddress = outbound ? destination : source;
-    const UINT16 localPort = outbound ? sourcePort : destinationPort;
-    const UINT16 remotePort = outbound ? destinationPort : sourcePort;
-    if (endpointKey != nullptr && udp != nullptr) {
-        *endpointKey = EndpointKey(protocol, localAddress, localPort);
-    } else if (endpointKey != nullptr) {
-        endpointKey->clear();
-    }
-    const std::string key = std::to_string(protocol) + "|" + localAddress + "|" +
-        std::to_string(localPort) + "|" + remoteAddress + "|" +
-        std::to_string(remotePort);
-    return key;
 }
 
 struct CaptureRoute {
@@ -726,6 +696,41 @@ void FlowLoop() {
     }
 }
 
+// Identifies a flow inside one shaper for fair queueing. A 64-bit FNV-1a hash
+// of the 5-tuple and direction avoids formatting addresses into strings for
+// every queued packet; a collision only merges two flows into one bucket.
+std::uint64_t FlowHash(UINT8 protocol, const WINDIVERT_IPHDR* ip,
+    const WINDIVERT_IPV6HDR* ipv6, UINT16 sourcePort, UINT16 destinationPort,
+    bool outbound) {
+    std::uint64_t hash = 1469598103934665603ull;
+    auto mix = [&hash](const void* data, std::size_t length) {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t index = 0; index < length; ++index) {
+            hash ^= bytes[index];
+            hash *= 1099511628211ull;
+        }
+    };
+    const std::uint8_t direction = outbound ? 1u : 0u;
+    mix(&protocol, sizeof(protocol));
+    mix(&direction, sizeof(direction));
+    if (ip != nullptr) {
+        mix(&ip->SrcAddr, sizeof(ip->SrcAddr));
+        mix(&ip->DstAddr, sizeof(ip->DstAddr));
+    } else if (ipv6 != nullptr) {
+        mix(ipv6->SrcAddr, sizeof(ipv6->SrcAddr));
+        mix(ipv6->DstAddr, sizeof(ipv6->DstAddr));
+    }
+    mix(&sourcePort, sizeof(sourcePort));
+    mix(&destinationPort, sizeof(destinationPort));
+    return hash;
+}
+
+void CountDelivered(TrafficStat* traffic, bool outbound, std::uint64_t bytes) {
+    if (traffic == nullptr) return;
+    if (outbound) traffic->uploadBytes.fetch_add(bytes, std::memory_order_relaxed);
+    else traffic->downloadBytes.fetch_add(bytes, std::memory_order_relaxed);
+}
+
 void ReceiveLoop() {
     struct PacketView {
         const std::uint8_t* bytes = nullptr;
@@ -733,7 +738,7 @@ void ReceiveLoop() {
         WINDIVERT_ADDRESS address{};
     };
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-    std::vector<std::uint8_t> packets(WINDIVERT_MTU_MAX * kReceiveBatchSize);
+    std::vector<std::uint8_t> packets(kReceiveBufferBytes);
     std::vector<WINDIVERT_ADDRESS> addresses(kReceiveBatchSize);
     std::vector<PacketView> forwarded;
     std::vector<std::uint8_t> forwardedBytes;
@@ -764,20 +769,22 @@ void ReceiveLoop() {
         const auto routes = std::atomic_load_explicit(&gCaptureRoutes,
             std::memory_order_acquire);
         forwarded.clear();
-        bool queuedAny = false;
+        bool wakeScheduler = false;
         std::size_t parsedPackets = 0;
 
         const std::uint8_t* currentPacket = packets.data();
         UINT remaining = received;
         for (std::size_t packetIndex = 0;
                 packetIndex < addressCount && remaining != 0; ++packetIndex) {
+            PWINDIVERT_IPHDR ip = nullptr;
+            PWINDIVERT_IPV6HDR ipv6 = nullptr;
             PWINDIVERT_TCPHDR tcp = nullptr;
             PWINDIVERT_UDPHDR udp = nullptr;
             UINT8 protocol = 0;
             UINT payloadLength = 0;
             PVOID nextPacket = nullptr;
             UINT nextLength = 0;
-            if (!WinDivertHelperParsePacket(currentPacket, remaining, nullptr, nullptr,
+            if (!WinDivertHelperParsePacket(currentPacket, remaining, &ip, &ipv6,
                     &protocol, nullptr, nullptr, &tcp, &udp, nullptr, &payloadLength,
                     &nextPacket, &nextLength)) break;
             const UINT packetLength = remaining - nextLength;
@@ -810,16 +817,10 @@ void ReceiveLoop() {
             const CaptureRoute& route = routeEntry->second;
             gMappedPackets.fetch_add(1, std::memory_order_relaxed);
             gPolicyMatchedPackets.fetch_add(1, std::memory_order_relaxed);
-            if (address.Outbound) {
-                route.traffic->uploadBytes.fetch_add(packetLength,
-                    std::memory_order_relaxed);
-            } else {
-                route.traffic->downloadBytes.fetch_add(packetLength,
-                    std::memory_order_relaxed);
-            }
             const std::uint64_t rate = address.Outbound ?
                 route.policy.uploadBps : route.policy.downloadBps;
             if (rate == 0) {
+                CountDelivered(route.traffic, address.Outbound != 0, packetLength);
                 forwardPacket();
                 currentPacket = static_cast<const std::uint8_t*>(nextPacket);
                 remaining = nextLength;
@@ -864,9 +865,8 @@ void ReceiveLoop() {
                 if (!useFastPath) {
                     std::vector<std::uint8_t> bytes(currentPacket,
                         currentPacket + packetLength);
-                    std::string flowKey = PacketKey(currentPacket, packetLength,
-                        address, nullptr, nullptr);
-                    flowKey += outbound ? "|up" : "|down";
+                    const std::uint64_t flowKey = FlowHash(protocol, ip, ipv6,
+                        sourcePort, destinationPort, outbound);
                     const bool wasIdle = shaper.bytes == 0;
                     const auto pacingBurst = std::chrono::milliseconds(
                         burstMs);
@@ -903,8 +903,10 @@ void ReceiveLoop() {
                         }
                         flow.bytes += bytes.size();
                         flow.packets.push_back(QueuedPacket{
-                            std::move(bytes), address, now});
-                        queuedAny = true;
+                            std::move(bytes), address, now, route.traffic});
+                        // A busy shaper already has a scheduler timed to its
+                        // next send; only a newly active one needs a wake-up.
+                        if (wasIdle) wakeScheduler = true;
                         gQueuedPolicyPackets.fetch_add(1,
                             std::memory_order_relaxed);
                     }
@@ -912,6 +914,7 @@ void ReceiveLoop() {
             }
             if (useFastPath) {
                 gFastPathPackets.fetch_add(1, std::memory_order_relaxed);
+                CountDelivered(route.traffic, address.Outbound != 0, packetLength);
                 forwardPacket();
             }
             currentPacket = static_cast<const std::uint8_t*>(nextPacket);
@@ -934,7 +937,7 @@ void ReceiveLoop() {
                 SendBatch(forwardedBytes, forwardedAddresses);
             }
         }
-        if (queuedAny) gQueueChanged.notify_all();
+        if (wakeScheduler) gQueueChanged.notify_one();
     }
 }
 
@@ -982,7 +985,7 @@ bool CoDelShouldDrop(FlowQueue& flow, std::chrono::steady_clock::time_point now)
 bool TakeNextPacket(ShaperQueue& shaper,
     const std::chrono::steady_clock::time_point now, QueuedPacket& item) {
     while (!shaper.activeFlows.empty()) {
-        std::string flowKey = std::move(shaper.activeFlows.front());
+        const std::uint64_t flowKey = shaper.activeFlows.front();
         shaper.activeFlows.pop_front();
         auto current = shaper.flows.find(flowKey);
         if (current == shaper.flows.end()) continue;
@@ -1009,7 +1012,7 @@ bool TakeNextPacket(ShaperQueue& shaper,
         shaper.bytes -= sentBytes;
         gQueuedBytes -= sentBytes;
         if (flow.packets.empty()) shaper.flows.erase(current);
-        else shaper.activeFlows.push_back(std::move(flowKey));
+        else shaper.activeFlows.push_back(flowKey);
         return true;
     }
     return false;
@@ -1099,9 +1102,14 @@ void SchedulerLoop() {
             sendAddresses.push_back(item.address);
         }
         SendBatch(sendBytes, sendAddresses);
+        for (const auto& item : sendItems) {
+            CountDelivered(item.traffic, item.address.Outbound != 0, item.bytes.size());
+        }
         lock.lock();
         shaper.sending = false;
-        gQueueChanged.notify_all();
+        // This thread loops straight back to the scheduler, so one other
+        // waiter is enough to pick up any shaper that became due meanwhile.
+        gQueueChanged.notify_one();
     }
 }
 
@@ -1476,6 +1484,10 @@ int wmain(int argc, wchar_t** argv) {
         return static_cast<int>(captureError == 0 ? 4 : captureError);
     }
 
+    // Shaped traffic is paced in millisecond steps. The default 15.6 ms
+    // timer makes timed waits overshoot, so schedulers would otherwise have to
+    // be woken by every received batch to keep up.
+    timeBeginPeriod(1);
     std::thread captureThread(CaptureManagerLoop);
     std::thread flowThread(FlowLoop);
     std::vector<std::thread> receiveThreads;
@@ -1505,6 +1517,7 @@ int wmain(int argc, wchar_t** argv) {
         WinDivertClose(gFlowHandle);
         gFlowHandle = INVALID_HANDLE_VALUE;
     }
+    timeEndPeriod(1);
     UnloadOwnedDriver();
     return 0;
 }

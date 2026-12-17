@@ -220,6 +220,25 @@ pub fn traffic(shared: &Shared) -> Vec<TrafficItem> {
         .collect()
 }
 
+/// Per-app rates for the process table: a single quick pipe call that gives up
+/// at once when the engine is not running, so it never delays a refresh.
+pub fn traffic_now() -> Vec<TrafficItem> {
+    let Ok(result) = send_command_once("TRAFFIC", Duration::from_millis(400)) else {
+        return Vec::new();
+    };
+    as_array(result.get("items"))
+        .iter()
+        .map(|item| TrafficItem {
+            path: unhex(&text(item, "pathHex")),
+            upload_bps: num(item, "uploadBps"),
+            download_bps: num(item, "downloadBps"),
+            upload_bytes: num(item, "uploadBytes"),
+            download_bytes: num(item, "downloadBytes"),
+        })
+        .filter(|item| !item.path.is_empty())
+        .collect()
+}
+
 fn engine_start_command(shared: &Shared) -> String {
     let executable = engine_package_path("PulseNetworkEngine.exe");
     // Start-Process joins -ArgumentList with spaces without quoting, so the policy

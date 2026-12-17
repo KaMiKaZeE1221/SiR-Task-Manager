@@ -4,7 +4,7 @@
   "description": "A modern, focused Windows system monitor and task manager.",
   "main": "src/main.js",
   "author": "SiR",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "private": true,
   "scripts": {
     "start": "electron .",

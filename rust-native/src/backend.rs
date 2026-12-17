@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::icons::{Icon, IconStore};
 use crate::model::{
     DiskLive, GpuAdapterLive, GpuEngine, GpuMetric, MemoryStats, NetworkPolicy, NetworkRate, Process, ProcessDetail,
-    Scheduling, Service, Snapshot, StaticInfo, TaskManagerReplacement, User, as_array, flag, num, text,
+    Scheduling, Service, Snapshot, StaticInfo, TaskManagerReplacement, TrafficItem, User, as_array, flag, num, text,
 };
 use crate::platform;
 use crate::ps::{self, ps_json, ps_json_default, ps_quote, powershell};
@@ -379,22 +379,22 @@ pub fn snapshot(shared: &Shared, options: SnapshotOptions) -> Result<Snapshot, S
             .map(|entry| (num(entry, "pid") as u32, num(entry, "gpu")))
             .collect();
         let raw_processes = as_array(raw.get("processes"));
-        let total_weight: f64 = raw_processes.iter().map(|process| num(process, "networkWeight").max(0.0)).sum();
-        let processes: Vec<Process> = raw_processes
+        let mut weighted: Vec<(Process, f64)> = raw_processes
             .iter()
             .filter_map(|value| {
                 let mut process = Process::from_value(value)?;
                 if is_steam(&process.name) {
                     process.is_app = true;
                 }
-                let share = if total_weight > 0.0 { num(value, "networkWeight").max(0.0) / total_weight } else { 0.0 };
-                process.network_received = network.received * share;
-                process.network_sent = network.sent * share;
-                process.network = process.network_received + process.network_sent;
                 process.gpu = gpu_by_pid.get(&process.pid).copied().unwrap_or(0.0);
-                Some(process)
+                Some((process, num(value, "networkWeight").max(0.0)))
             })
             .collect();
+        let traffic = if shared.network_flags().0 { crate::network::traffic_now() } else { Vec::new() };
+        attribute_network(&mut weighted, network.received, network.sent, &traffic, |pid| {
+            crate::platform::process_image_path(pid)
+        });
+        let processes: Vec<Process> = weighted.into_iter().map(|(process, _)| process).collect();
         state.cached_processes = Arc::new(processes);
         state.cached_at = Some(now);
     }
@@ -468,6 +468,77 @@ pub fn snapshot(shared: &Shared, options: SnapshotOptions) -> Result<Snapshot, S
         uptime: platform::uptime_seconds(),
         processes: Arc::clone(&state.cached_processes),
     })
+}
+
+/// File name of the WinDivert packet engine, without `.exe`.
+const ENGINE_PROCESS: &str = "pulsenetworkengine";
+
+fn process_stem(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let file = lower.rsplit(['\\', '/']).next().unwrap_or(&lower).to_owned();
+    file.strip_suffix(".exe").map(str::to_owned).unwrap_or(file)
+}
+
+/// Splits the adapter-wide network rate across processes.
+///
+/// Apps the packet engine shapes get the rate the engine actually delivered to
+/// them, so a capped app shows its capped speed. The engine relays those
+/// packets but is never shown as using the bandwidth itself. Whatever is left
+/// of the adapter rate is shared among the other processes by their I/O.
+fn attribute_network(
+    processes: &mut [(Process, f64)],
+    received: f64,
+    sent: f64,
+    traffic: &[TrafficItem],
+    image_path: impl Fn(u32) -> Option<String>,
+) {
+    let mut engine_owned = vec![false; processes.len()];
+    let (mut engine_down, mut engine_up) = (0.0, 0.0);
+    for item in traffic {
+        if item.download_bps <= 0.0 && item.upload_bps <= 0.0 {
+            continue;
+        }
+        let path = item.path.to_lowercase();
+        let stem = process_stem(&path);
+        let owners: Vec<usize> = processes
+            .iter()
+            .enumerate()
+            .filter(|(index, (process, _))| {
+                !engine_owned[*index]
+                    && process_stem(&process.name) == stem
+                    && image_path(process.pid).is_none_or(|actual| actual.to_lowercase() == path)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if owners.is_empty() {
+            continue;
+        }
+        let weight: f64 = owners.iter().map(|&index| processes[index].1).sum();
+        for &index in &owners {
+            let share = if weight > 0.0 { processes[index].1 / weight } else { 1.0 / owners.len() as f64 };
+            let process = &mut processes[index].0;
+            process.network_received = item.download_bps * share;
+            process.network_sent = item.upload_bps * share;
+            engine_owned[index] = true;
+        }
+        engine_down += item.download_bps;
+        engine_up += item.upload_bps;
+    }
+    let shared_weight = |index: usize, process: &Process, weight: f64| {
+        if engine_owned[index] || process_stem(&process.name) == ENGINE_PROCESS { 0.0 } else { weight }
+    };
+    let total: f64 = processes.iter().enumerate().map(|(index, (process, weight))| shared_weight(index, process, *weight)).sum();
+    let (rest_down, rest_up) = ((received - engine_down).max(0.0), (sent - engine_up).max(0.0));
+    for index in 0..processes.len() {
+        let weight = shared_weight(index, &processes[index].0, processes[index].1);
+        let process = &mut processes[index].0;
+        if !engine_owned[index] {
+            let share = if total > 0.0 { weight / total } else { 0.0 };
+            process.network_received = rest_down * share;
+            process.network_sent = rest_up * share;
+        }
+        process.network = process.network_received + process.network_sent;
+    }
 }
 
 fn is_steam(name: &str) -> bool {
@@ -1129,6 +1200,31 @@ pub fn open_system_monitor() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn proc(pid: u32, name: &str) -> Process {
+        Process { pid, name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn shaped_apps_get_the_engine_rate_and_the_engine_gets_none() {
+        let mut processes = vec![(proc(1, "steam"), 10.0), (proc(2, "PulseNetworkEngine"), 900.0), (proc(3, "chrome"), 30.0), (proc(4, "discord"), 10.0)];
+        let traffic = vec![TrafficItem { path: r"C:\Program Files (x86)\Steam\steam.exe".into(), download_bps: 62_500_000.0, upload_bps: 1_000_000.0, ..Default::default() }];
+        attribute_network(&mut processes, 70_000_000.0, 1_400_000.0, &traffic, |pid| {
+            (pid == 1).then(|| r"c:\program files (x86)\steam\steam.exe".to_owned())
+        });
+        assert_eq!(processes[0].0.network_received, 62_500_000.0);
+        assert_eq!(processes[1].0.network, 0.0);
+        assert_eq!(processes[2].0.network_received, 7_500_000.0 * 0.75);
+        assert_eq!(processes[3].0.network_sent, 400_000.0 * 0.25);
+    }
+
+    #[test]
+    fn without_the_engine_rates_follow_io_weight() {
+        let mut processes = vec![(proc(1, "a"), 1.0), (proc(2, "b"), 3.0)];
+        attribute_network(&mut processes, 400.0, 40.0, &[], |_| None);
+        assert_eq!(processes[0].0.network_received, 100.0);
+        assert_eq!(processes[1].0.network, 330.0);
+    }
 
     #[test]
     fn masks_round_trip() {

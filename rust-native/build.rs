@@ -7,7 +7,7 @@ fn main() {
         resource.set("ProductName", "SiR Task Manager");
         resource.set("FileDescription", "SiR Task Manager");
         resource.set("CompanyName", "SiR_KaMiKaZeE");
-        resource.set("LegalCopyright", "SiR_KaMiKaZeE. Licensed under MIT.");
+        resource.set("LegalCopyright", "SiR_KaMiKaZeE. Licensed under GPLv3.");
         if let Err(error) = resource.compile() {
             println!("cargo:warning=Unable to embed Windows resources: {error}");
         }
