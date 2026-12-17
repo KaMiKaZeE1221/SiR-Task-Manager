@@ -1,0 +1,14 @@
+{
+  "name": "PulseNet",
+  "version": "0.9.0",
+  "apiVersion": 1,
+  "stage": "source-build-required",
+  "capabilities": {
+    "connectionControl": false,
+    "lanWanBlocking": false,
+    "uploadShaping": false,
+    "downloadShaping": false,
+    "priority": false
+  }
+}
+

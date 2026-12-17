@@ -1,0 +1,21 @@
+;*** BEGIN **********************************************************
+;**                                                                **
+;** Automatically generated on: Fri Nov 06 21:59:05 2026           **
+;**                                                                **
+;** MakeCAB Version: 5.00                                 **
+;**                                                                **
+;*** BEGIN **********************************************************
+[disk list]
+1,Disk 1
+[cabinet list]
+1,1,PulseNet-0.9.0-attestation.cab
+[file list]
+1,1,PulseNet\PulseNet.inf,1049
+1,1,PulseNet\PulseNet.sys,21504
+1,1,PulseNet\PulseNet.pdb,446464
+1,1,PulseNet\PulseNet.cat,1062
+;*** END ************************************************************
+;**                                                                **
+;** Automatically generated on: Fri Nov 06 21:59:05 2026           **
+;**                                                                **
+;*** END ************************************************************

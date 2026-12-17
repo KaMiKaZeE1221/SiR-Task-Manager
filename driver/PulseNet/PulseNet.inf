@@ -1,0 +1,48 @@
+[Version]
+Signature   = "$Windows NT$"
+Class       = NetService
+ClassGuid   = {4d36e974-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 11/06/2026,0.9.0.0
+CatalogFile = PulseNet.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[DefaultInstall.NTamd64]
+CopyFiles = PulseNet.CopyFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = PulseNet,0x00000002,PulseNet.Service
+
+[DefaultUninstall.NTamd64]
+LegacyUninstall = 1
+
+[DefaultUninstall.NTamd64.Services]
+DelService = PulseNet,0x200
+
+[PulseNet.CopyFiles]
+PulseNet.sys
+
+[PulseNet.Service]
+DisplayName   = %ServiceName%
+Description   = %ServiceDescription%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\PulseNet.sys
+Dependencies  = BFE
+
+[SourceDisksFiles]
+PulseNet.sys = 1
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[Strings]
+ProviderName       = "SiR"
+ServiceName        = "Pulse Network Control Driver"
+ServiceDescription = "Optional Windows Filtering Platform callout driver for Pulse"
+DiskName            = "Pulse Network Control Driver"
+

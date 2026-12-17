@@ -1,0 +1,70 @@
+{
+  "name": "pulse-task-manager",
+  "version": "0.9.22",
+  "description": "A modern, focused Windows system monitor and task manager.",
+  "main": "src/main.js",
+  "author": "SiR",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js",
+    "smoke:fonts": "node scripts/smoke-fonts.js",
+    "smoke:ui": "node scripts/smoke-ui.js",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^39.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.sir.pulse",
+    "productName": "Pulse",
+    "asar": true,
+    "asarUnpack": [
+      "src/telemetry-worker.ps1"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "native/network-engine/build/x64/Release",
+        "to": "network-engine",
+        "filter": [
+          "PulseNetworkEngine.exe",
+          "WinDivert.dll",
+          "WinDivert64.sys",
+          "WinDivert-LICENSE.txt"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/pulse-mark.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "include": "build/installer.nsh",
+      "artifactName": "Pulse-${version}-${arch}-Setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "Pulse-${version}-${arch}-Portable.${ext}"
+    }
+  },
+  "allowScripts": {
+    "electron@39.8.10": true
+  }
+}

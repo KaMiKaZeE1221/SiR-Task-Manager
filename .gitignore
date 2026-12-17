@@ -1,0 +1,19 @@
+# Dependencies and build output
+node_modules/
+dist/
+/release/
+rust-native/target/
+rust-native/prebuilt/
+**/obj/
+*.obj
+*.pdb
+driver/build/
+driver/submission/
+# Local release folders (installers are attached to GitHub releases instead)
+V[0-9]*/
+# Local tooling and scratch folders
+.toolchain/
+.tmp*/
+.codebase-memory/
+.vscode/
+*.log
