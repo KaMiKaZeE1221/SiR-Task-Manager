@@ -796,12 +796,13 @@ impl PulseApp {
         let theme = &self.theme;
         let size = theme.table;
         let regular = font(size, 400);
-        let numeric_cells = ["pid", "cpu", "gpu", "memory", "disk", "read", "write", "threads", "handles"];
+        let numeric_cells = ["pid", "cpu", "gpu", "vram", "memory", "disk", "read", "write", "threads", "handles"];
         let numeric = numeric_cells.contains(&column.id);
         let value = match column.id {
             "pid" => process.pid.to_string(),
             "cpu" => format!("{}%", to_fixed(process.cpu, 1)),
             "gpu" => format!("{}%", to_fixed(process.gpu, 1)),
+            "vram" => format_bytes(process.vram),
             "memory" => format_bytes(process.memory),
             "read" => format_rate(process.read),
             "write" => format_rate(process.write),

@@ -756,8 +756,9 @@ impl PulseApp {
         self.refreshing = true;
         let include_gpu_engines = page == Page::Performance && self.performance_resource.starts_with("gpu-");
         let columns = |table: Table| self.settings.columns(table).clone();
-        let include_process_gpu = (page == Page::Processes && columns(Table::Processes).iter().any(|id| id == "gpu"))
-            || (page == Page::Details && columns(Table::Details).iter().any(|id| id == "gpu"))
+        let gpu_column = |table: Table| columns(table).iter().any(|id| id == "gpu" || id == "vram");
+        let include_process_gpu = (page == Page::Processes && gpu_column(Table::Processes))
+            || (page == Page::Details && gpu_column(Table::Details))
             || (page == Page::History && columns(Table::History).iter().any(|id| id == "peakGpu"));
         let scheduling = |table: Table| columns(table).iter().any(|id| id == "priority" || id == "affinity");
         let include_process_scheduling =
@@ -945,6 +946,7 @@ impl PulseApp {
                 "pid" => process.pid as f64,
                 "cpu" => process.cpu,
                 "gpu" => process.gpu,
+                "vram" => process.vram,
                 "memory" => process.memory,
                 "read" => process.read,
                 "write" => process.write,
@@ -995,6 +997,7 @@ impl PulseApp {
                 let members: Vec<&Process> = std::iter::once(process).chain(children.iter()).collect();
                 row.cpu = members.iter().map(|item| item.cpu).sum::<f64>().min(100.0);
                 row.gpu = members.iter().map(|item| item.gpu).fold(0.0, f64::max);
+                row.vram = members.iter().map(|item| item.vram).sum();
                 row.memory = members.iter().map(|item| item.memory).sum();
                 row.read = members.iter().map(|item| item.read).sum();
                 row.write = members.iter().map(|item| item.write).sum();
@@ -2381,7 +2384,12 @@ impl PulseApp {
         }
         let mark = image::imageops::resize(&crate::icons::pulse_mark(), 18, 18, image::imageops::FilterType::Lanczos3);
         let icon = Icon::from_rgba(mark.into_raw(), 18, 18).ok();
-        let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("SiR Task Manager system intelligence");
+        // Right click opens the menu; a single left click does nothing and a
+        // double left click opens the window (handled below).
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("SiR Task Manager system intelligence");
         if let Some(icon) = icon {
             builder = builder.with_icon(icon);
         }

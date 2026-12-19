@@ -2,6 +2,14 @@
 
 All notable changes to SiR Task Manager (called Pulse up to 0.9.22) are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-20
+
+### Added
+- **VRAM column** for Processes and Details: the dedicated GPU memory each process is using, read from Windows' "GPU Process Memory" counters and summed across GPUs. App rows add up their child processes. Turn it on from the column manager.
+
+### Fixed
+- **Tray icon clicks.** A single left click on the tray icon no longer opens the menu; it does nothing. Double-click opens SiR Task Manager, and right-click still shows the menu.
+
 ## [1.0.1] - 2026-12-18
 
 ### Fixed

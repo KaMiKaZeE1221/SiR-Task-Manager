@@ -40,6 +40,22 @@ pub fn parse_gpu_engine_instance(name: &str) -> Option<(u32, u32, String)> {
     Some((pid.parse().ok()?, phys.parse().ok()?, kind.to_owned()))
 }
 
+/// Dedicated GPU memory per process, summed over adapters, from
+/// `\GPU Process Memory(pid_1234_luid_0x0_0xD1A2_phys_0)\Dedicated Usage`.
+pub fn vram_by_pid(instances: &[(String, f64)]) -> Value {
+    use std::collections::BTreeMap;
+    let mut per_pid: BTreeMap<u32, f64> = BTreeMap::new();
+    for (name, value) in instances {
+        let Some(pid) = name.strip_prefix("pid_").and_then(|rest| rest.split('_').next()).and_then(|pid| pid.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid != 0 && value.is_finite() && *value > 0.0 {
+            *per_pid.entry(pid).or_insert(0.0) += value;
+        }
+    }
+    Value::Array(per_pid.into_iter().map(|(pid, bytes)| json!({ "pid": pid, "vram": bytes })).collect())
+}
+
 /// Per-process GPU (highest engine) and per-adapter engine usage, as the worker built them.
 pub fn gpu_from_engines(instances: &[(String, f64)]) -> (Value, Value) {
     use std::collections::BTreeMap;
@@ -126,6 +142,7 @@ mod imp {
         ("diskWrite", r"\LogicalDisk(*)\Disk Write Bytes/sec"),
         ("diskQueue", r"\LogicalDisk(*)\Current Disk Queue Length"),
         ("gpu", r"\GPU Engine(*)\Utilization Percentage"),
+        ("vram", r"\GPU Process Memory(*)\Dedicated Usage"),
     ];
 
     impl Pdh {
@@ -510,6 +527,10 @@ mod imp {
                 (Some(pdh), true) => gpu_from_engines(&pdh.array("gpu")),
                 _ => (json!([]), json!([])),
             };
+            let process_vram = match (&self.pdh, request.include_process_gpu) {
+                (Some(pdh), true) => super::vram_by_pid(&pdh.array("vram")),
+                _ => json!([]),
+            };
             let (received, sent) = network_totals();
             let (cpu, cores, clock) = match &self.pdh {
                 Some(pdh) => {
@@ -557,6 +578,7 @@ mod imp {
                 "processes": processes,
                 "disks": disks,
                 "processGpu": process_gpu,
+                "processVram": process_vram,
                 "gpuEngines": gpu_engines,
                 "receivedTotal": received,
                 "sentTotal": sent,
@@ -728,6 +750,20 @@ pub use imp::{Collector, process_list, window_pids};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sums_vram_per_process_over_adapters() {
+        let instances = vec![
+            ("pid_42_luid_0x00000000_0x0000D1A2_phys_0".to_owned(), 1_000.0),
+            ("pid_42_luid_0x00000000_0x0000E3B4_phys_0".to_owned(), 500.0),
+            ("pid_7_luid_0x00000000_0x0000D1A2_phys_0".to_owned(), 0.0),
+            ("_Total".to_owned(), 9_999.0),
+        ];
+        let vram = vram_by_pid(&instances);
+        assert_eq!(vram.as_array().unwrap().len(), 1);
+        assert_eq!(vram[0]["pid"], 42);
+        assert_eq!(vram[0]["vram"], 1_500.0);
+    }
 
     #[test]
     fn live_clock_scales_the_base_clock() {

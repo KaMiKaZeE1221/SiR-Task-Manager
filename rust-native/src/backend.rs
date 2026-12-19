@@ -378,6 +378,11 @@ pub fn snapshot(shared: &Shared, options: SnapshotOptions) -> Result<Snapshot, S
             .filter(|entry| !entry.is_null())
             .map(|entry| (num(entry, "pid") as u32, num(entry, "gpu")))
             .collect();
+        let vram_by_pid: HashMap<u32, f64> = as_array(raw.get("processVram"))
+            .iter()
+            .filter(|entry| !entry.is_null())
+            .map(|entry| (num(entry, "pid") as u32, num(entry, "vram")))
+            .collect();
         let raw_processes = as_array(raw.get("processes"));
         let mut weighted: Vec<(Process, f64)> = raw_processes
             .iter()
@@ -387,6 +392,7 @@ pub fn snapshot(shared: &Shared, options: SnapshotOptions) -> Result<Snapshot, S
                     process.is_app = true;
                 }
                 process.gpu = gpu_by_pid.get(&process.pid).copied().unwrap_or(0.0);
+                process.vram = vram_by_pid.get(&process.pid).copied().unwrap_or(0.0);
                 Some((process, num(value, "networkWeight").max(0.0)))
             })
             .collect();

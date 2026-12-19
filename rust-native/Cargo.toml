@@ -1,6 +1,6 @@
 [package]
 name = "sir-task-manager"
-version = "1.0.1"
+version = "1.0.2"
 description = "SiR Task Manager: a native Windows task manager and system monitor"
 authors = ["SiR"]
 edition = "2024"

@@ -77,6 +77,8 @@ pub struct Process {
     pub priority: Option<String>,
     pub affinity_mask: Option<String>,
     pub gpu: f64,
+    /// Dedicated GPU memory in use, in bytes.
+    pub vram: f64,
     pub network_received: f64,
     pub network_sent: f64,
     pub network: f64,
@@ -108,6 +110,7 @@ impl Process {
             priority: optional("priority"),
             affinity_mask: optional("affinityMask"),
             gpu: 0.0,
+            vram: 0.0,
             network_received: 0.0,
             network_sent: 0.0,
             network: 0.0,

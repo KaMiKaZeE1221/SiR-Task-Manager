@@ -35,7 +35,7 @@ Upgrading from Pulse (the Electron app, 0.9.x): install SiR Task Manager and sta
 
 ### Processes
 - Apps and background processes grouped like Windows Task Manager, with expandable process trees and real application icons.
-- CPU, GPU, memory, disk and network per app, with heat-map shading, sorting, search (`Ctrl+K`) and a column manager.
+- CPU, GPU, VRAM, memory, disk and network per app, with heat-map shading, sorting, search (`Ctrl+K`) and a column manager.
 - End task, end process tree (with optional confirmation), open file location, search online, properties.
 - Priority and CPU affinity per process, plus saved **processor scheduling** rules that are applied again whenever the app starts.
 - Apps the packet engine is shaping show the speed they actually receive after the cap, and the engine itself never shows up as using that bandwidth.
