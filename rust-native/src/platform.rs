@@ -448,6 +448,45 @@ impl LocalTime {
     }
 }
 
+/// A string value from `HKEY_LOCAL_MACHINE` (64-bit view) or, failing that,
+/// `HKEY_CURRENT_USER`, e.g. an installer's `InstallDir`.
+pub fn registry_string(subkey: &str, value: &str) -> Option<String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
+        };
+        let subkey = wide(subkey);
+        let value = wide(value);
+        for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+            let mut buffer = vec![0u16; 1024];
+            let mut size = (buffer.len() * 2) as u32;
+            let status = RegGetValueW(
+                root,
+                subkey.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                std::ptr::null_mut(),
+                buffer.as_mut_ptr() as *mut _,
+                &mut size,
+            );
+            if status == 0 {
+                let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+                let text = String::from_utf16_lossy(&buffer[..length]);
+                if !text.trim().is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (subkey, value);
+        None
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Start with Windows (`app.setLoginItemSettings`)
 // ---------------------------------------------------------------------------

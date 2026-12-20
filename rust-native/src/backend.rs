@@ -1180,16 +1180,32 @@ pub fn apply_login_settings(behavior: &Behavior) {
     }
 }
 
+/// SiR System Monitor's executable: the native Rust build (`SiR System Monitor
+/// Native\sir-system-monitor-native.exe`, found through its installer's registry
+/// key first) or the older Electron build (`SiR System Monitor.exe`).
 pub fn find_system_monitor() -> Option<PathBuf> {
-    let candidates = [
-        std::env::var_os("ProgramFiles").map(|base| PathBuf::from(base).join("SiR System Monitor").join("SiR System Monitor.exe")),
-        std::env::var_os("ProgramFiles(x86)")
-            .map(|base| PathBuf::from(base).join("SiR System Monitor").join("SiR System Monitor.exe")),
-        std::env::var_os("LOCALAPPDATA").map(|base| {
-            PathBuf::from(base).join("Programs").join("SiR System Monitor").join("SiR System Monitor.exe")
-        }),
-    ];
-    candidates.into_iter().flatten().find(|candidate| candidate.exists())
+    const NATIVE_DIR: &str = "SiR System Monitor Native";
+    const NATIVE_EXE: &str = "sir-system-monitor-native.exe";
+    const ELECTRON_DIR: &str = "SiR System Monitor";
+    const ELECTRON_EXE: &str = "SiR System Monitor.exe";
+    let env_dir = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = platform::registry_string("Software\\SiR System Monitor Native", "InstallDir") {
+        candidates.push(PathBuf::from(dir.trim().trim_matches('"')).join(NATIVE_EXE));
+    }
+    for base in [env_dir("ProgramFiles"), env_dir("ProgramW6432"), env_dir("ProgramFiles(x86)")].into_iter().flatten() {
+        candidates.push(base.join(NATIVE_DIR).join(NATIVE_EXE));
+    }
+    if let Some(base) = env_dir("LOCALAPPDATA") {
+        candidates.push(base.join("Programs").join(NATIVE_DIR).join(NATIVE_EXE));
+    }
+    for base in [env_dir("ProgramFiles"), env_dir("ProgramFiles(x86)")].into_iter().flatten() {
+        candidates.push(base.join(ELECTRON_DIR).join(ELECTRON_EXE));
+    }
+    if let Some(base) = env_dir("LOCALAPPDATA") {
+        candidates.push(base.join("Programs").join(ELECTRON_DIR).join(ELECTRON_EXE));
+    }
+    candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
 /// `companion:open`: returns whether System Monitor is installed.

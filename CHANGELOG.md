@@ -2,6 +2,11 @@
 
 All notable changes to SiR Task Manager (called Pulse up to 0.9.22) are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] - 2026-12-20
+
+### Fixed
+- **"Open SiR System Monitor" finds the native System Monitor again.** The thermometer button in the top bar only looked for the old Electron build (`SiR System Monitor\SiR System Monitor.exe`). It now finds the native Rust build through its installer's registry entry, or in `Program Files\SiR System Monitor Native` (and `%LOCALAPPDATA%\Programs`), and still falls back to the Electron build.
+
 ## [1.0.3] - 2026-12-20
 
 ### Changed
