@@ -599,8 +599,24 @@ pub fn chevron(painter: &egui::Painter, center: Pos2, size: f32, rotation: f32, 
     painter.add(Shape::line(points, Stroke::new(1.5, color)));
 }
 
+/// Longest side, in pixels, of any picture kept on the GPU. The largest image the
+/// UI draws is 44 points, so this stays sharp up to 290% scaling while an account
+/// picture (often 1080x1080, 4.7 MB) shrinks to about 64 KB.
+const TEXTURE_MAX_SIDE: u32 = 128;
+
 /// A texture for an RGBA icon, cached by key.
 pub fn texture(ctx: &egui::Context, key: &str, image: &image::RgbaImage) -> egui::TextureHandle {
+    let largest = image.width().max(image.height());
+    let scaled;
+    let image = if largest > TEXTURE_MAX_SIDE {
+        let scale = TEXTURE_MAX_SIDE as f32 / largest as f32;
+        let width = ((image.width() as f32 * scale).round() as u32).max(1);
+        let height = ((image.height() as f32 * scale).round() as u32).max(1);
+        scaled = image::imageops::resize(image, width, height, image::imageops::FilterType::Lanczos3);
+        &scaled
+    } else {
+        image
+    };
     let size = [image.width() as usize, image.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
     ctx.load_texture(key, color, egui::TextureOptions::LINEAR)

@@ -2,7 +2,7 @@
 
 A fast, native Windows task manager and system monitor with per-app network control. SiR Task Manager shows what every app and background process is doing (CPU, memory, disk, network and GPU), lets you end, prioritise and pin processes, manages Windows services, and can cap or block any app's network traffic with a bundled WinDivert packet engine.
 
-SiR Task Manager is written in Rust with a native UI (egui on OpenGL). There is no Electron, browser engine or WebView2 inside, and no PowerShell running in the background: live data comes straight from Windows APIs. It uses around 85 MB of memory with the window open, less than half of the old Electron version.
+SiR Task Manager is written in Rust with a native UI (egui drawn with Direct3D 11, with OpenGL as a fallback). There is no Electron, browser engine or WebView2 inside, and no PowerShell running in the background: live data comes straight from Windows APIs. It uses around 85 MB of memory with the window open, less than half of the old Electron version.
 
 ![Processes page: apps and background processes grouped like Windows Task Manager, with CPU, GPU, memory, network and disk](docs/screenshots/processes.png)
 

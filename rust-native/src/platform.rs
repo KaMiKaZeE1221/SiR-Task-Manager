@@ -21,8 +21,17 @@ const MIGRATED_FILES: &[&str] = &[
     "process-icon-cache.json",
 ];
 
+/// `SIR_TASK_MANAGER_USER_DATA` points a side-by-side test copy at its own
+/// settings folder and instance names, so it can run beside the installed app.
+pub fn test_profile_dir() -> Option<PathBuf> {
+    std::env::var_os("SIR_TASK_MANAGER_USER_DATA").filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
 /// `%APPDATA%\SiR Task Manager`.
 pub fn config_dir() -> PathBuf {
+    if let Some(dir) = test_profile_dir() {
+        return dir;
+    }
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
@@ -33,6 +42,9 @@ pub fn config_dir() -> PathBuf {
 /// `%APPDATA%\Pulse` and the development build in `%APPDATA%\pulse-task-manager`.
 /// When this app has no settings yet, copy the newest of those across once.
 pub fn migrate_development_profile() {
+    if test_profile_dir().is_some() {
+        return;
+    }
     let target = config_dir();
     if target.join("ui-settings.json").is_file() {
         return;
@@ -494,7 +506,9 @@ mod imp {
 
     fn name(text: &str) -> Vec<u16> {
         // Debug builds use their own names so they can run beside an installed copy.
-        if cfg!(debug_assertions) {
+        if super::test_profile_dir().is_some() {
+            wide(&format!("{text}.Test"))
+        } else if cfg!(debug_assertions) {
             wide(&format!("{text}.Dev"))
         } else {
             wide(text)

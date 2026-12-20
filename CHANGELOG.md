@@ -2,6 +2,12 @@
 
 All notable changes to SiR Task Manager (called Pulse up to 0.9.22) are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-20
+
+### Changed
+- **Much less video memory.** SiR Task Manager now draws its window with Direct3D 11 instead of OpenGL. On AMD graphics cards the OpenGL driver alone held about 85 MB of video memory for the window; on an RX 6800 XT the app goes from about 96 MB to 24 MB at 1440x900 (and from 123 MB to 39 MB maximised), and about 10 MB while hidden in the tray. It looks exactly the same: the Direct3D 11 renderer uses the same shader maths, blending and dithering as before. OpenGL stays as an automatic fallback if Direct3D 11 can't start, or set `SIR_TASK_MANAGER_RENDERER=opengl` to force it. The renderer is the one SiR Latency Monitor 1.6.0 uses, shipped as a vendored copy of eframe 0.38.1 (`rust-native/vendor`).
+- **Smaller pictures on the GPU.** Account and app pictures are scaled down to the size they are drawn at before upload, so a 1080x1080 account picture takes about 64 KB instead of 4.7 MB.
+
 ## [1.0.2] - 2026-12-20
 
 ### Added

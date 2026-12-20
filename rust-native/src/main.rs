@@ -40,6 +40,19 @@ fn window_icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba: image.as_raw().clone(), width: image.width(), height: image.height() })
 }
 
+/// Direct3D 11 needs far less video memory than OpenGL: on AMD cards the OpenGL
+/// driver alone holds about 85 MB per window. `SIR_TASK_MANAGER_RENDERER=opengl`
+/// forces OpenGL; Direct3D 11 also falls back to it if it cannot start.
+fn renderer_choice() -> eframe::Renderer {
+    match std::env::var("SIR_TASK_MANAGER_RENDERER").map(|value| value.to_ascii_lowercase()).as_deref() {
+        Ok("opengl" | "gl" | "glow") => eframe::Renderer::Glow,
+        #[cfg(windows)]
+        _ => eframe::Renderer::D3d11,
+        #[cfg(not(windows))]
+        _ => eframe::Renderer::Glow,
+    }
+}
+
 fn main() -> eframe::Result {
     // Single instance: a second launch asks the running window to show itself.
     // Elevated scheduled task: start the WinDivert engine for the window that asked.
@@ -78,7 +91,8 @@ fn main() -> eframe::Result {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("SiR Task Manager")
-        .with_app_id("com.sir.pulse.native")
+        // A side-by-side test copy keeps its window state apart from the installed app's.
+        .with_app_id(if platform::test_profile_dir().is_some() { "com.sir.pulse.native.test" } else { "com.sir.pulse.native" })
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1040.0, 680.0])
         .with_decorations(false)
@@ -86,17 +100,26 @@ fn main() -> eframe::Result {
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
     }
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, persist_window: true, ..Default::default() };
-    eframe::run_native(
-        "SiR Task Manager",
-        options,
+    let options = |renderer| eframe::NativeOptions { viewport: viewport.clone(), renderer, persist_window: true, ..Default::default() };
+    // The app is created by whichever renderer starts first; if Direct3D 11 fails
+    // before that, the parts it needs are still here for the OpenGL fallback.
+    let parts = std::rc::Rc::new(std::cell::RefCell::new(Some((shared, settings, behavior, instance))));
+    let creator = |parts: std::rc::Rc<std::cell::RefCell<Option<(Arc<Shared>, UiSettings, Behavior, Arc<InstanceGuard>)>>>| -> eframe::AppCreator<'static> {
         Box::new(move |context| {
+            let (shared, settings, behavior, instance) = parts.borrow_mut().take().ok_or("app already created")?;
             if start_minimized {
                 context.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
             Ok(Box::new(PulseApp::new(context, shared, settings, behavior, instance, start_hidden)))
-        }),
-    )
+        })
+    };
+    let renderer = renderer_choice();
+    let mut result = eframe::run_native("SiR Task Manager", options(renderer), creator(parts.clone()));
+    if result.is_err() && renderer != eframe::Renderer::Glow && parts.borrow().is_some() {
+        eprintln!("Direct3D 11 renderer failed ({:?}); falling back to OpenGL", result.as_ref().err());
+        result = eframe::run_native("SiR Task Manager", options(eframe::Renderer::Glow), creator(parts));
+    }
+    result
 }
 
 #[cfg(test)]
